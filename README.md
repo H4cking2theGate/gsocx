@@ -1,63 +1,60 @@
 # gsocx
 
-一个极简的 TCP 端口转发命令行工具。零依赖，单二进制，适合本地开发测试或临时转发需求。
+gsocx 是一个轻量的 TCP 端口转发工具，提供可选的 SOCKS5 代理子命令，适用于本地调试与简单转发场景。项目为个人维护，功能聚焦、依赖精简。
 
-- 监听本地地址，将入站连接透明转发到目标地址
-- 双向数据拷贝，尽可能保持流式与半关闭语义
-- 简洁日志，可选 verbose 模式
-- 友好的超时控制
+版本: 0.1.0
 
-## 安装
+功能
+- TCP 端口转发：监听本地地址并转发到目标地址
+- SOCKS5 代理：可选用户名/密码认证
+- 可配置拨号超时与 TCP keepalive
+- 可选 verbose 日志：协助排查连接与拨号问题
 
-你需要 Go 1.21+。
+环境要求
+- Go 1.20 或更高版本
 
-- 构建
-  - 克隆仓库后执行：
-    - `go build -o gsocx ./cmd/gsocx`
+构建
+- 在仓库根目录执行：
+  - go build -o gsocx ./cmd/gsocx
+- 说明：
+  - 首次构建会自动拉取依赖（依据 go.mod/go.sum）
+  - 如需更小的二进制：
+    - go build -trimpath -ldflags "-s -w" -o gsocx ./cmd/gsocx
 
-- 直接使用 `go install`（将 module 路径替换为你的实际仓库）：
-  - `go install github.com/yourname/gsocx/cmd/gsocx@latest`
+用法
 
-## 使用示例
+1) 端口转发
+- 通过标志：
+  - ./gsocx -l 0.0.0.0:13306 -t 127.0.0.1:3306
+- 通过位置参数：
+  - ./gsocx 0.0.0.0:13306 127.0.0.1:3306
+- 常用选项：
+  - -v 启用详细日志
+  - -timeout 30s 设置上游拨号超时
+  - -version 显示版本
 
-- 基本用法（Flag）
-  - `gsocx -l 0.0.0.0:13306 -t 127.0.0.1:3306`
+2) SOCKS5 代理
+- 基本启动：
+  - ./gsocx socks5 --listen 127.0.0.1:1080
+- 启用认证：
+  - ./gsocx socks5 --listen 0.0.0.0:1080 --user alice --pass secret
+- 启用详细日志：
+  - ./gsocx socks5 --listen 127.0.0.1:1080 -v
+- 验证示例：
+  - curl --socks5 127.0.0.1:1080 http://example.com
+  - curl --socks5 127.0.0.1:1080 --proxy-user alice:secret http://example.com
 
-- 位置参数（更简洁）
-  - `gsocx 0.0.0.0:13306 127.0.0.1:3306`
+日志
+- 未开启 -v：仅输出必要信息（启动、错误）
+- 开启 -v：输出入站连接、拨号成功/失败、时延、连接关闭等详细信息
+- 日志使用标准库 log.Printf，与端口转发模式保持一致
 
-- 查看版本
-  - `gsocx -version`
+注意事项
+- 不建议在公网以无认证方式运行 SOCKS5
+- 当前仅支持 TCP，UDP 尚未实现
+- 端口转发模式支持优雅退出；SOCKS5 模式为长循环服务，退出由外部信号管理
 
-- Verbose 日志
-  - `gsocx -v -l :8080 -t 127.0.0.1:80`
-
-- 自定义目标连接超时
-  - `gsocx -timeout 10s -l :9000 -t 10.0.0.5:9000`
-
-说明：
-- `-l` 本地监听地址，支持 `:port` 简写
-- `-t` 目标地址，必须为 `host:port`
-- 支持 Ctrl+C 优雅退出
-
-## 设计理念
-
-- 只有必要的功能：稳健的 TCP 转发
-- 代码简洁清晰：main 负责参数与监听，forwarder 负责连接与数据管道
-- 使用 `io.Copy` 与半关闭（CloseWrite）确保连接自然结束
-- 使用 `net.Dialer` 提供超时和 keepalive
-
-## 常见问题
-
-- Windows/Unix 都可运行吗？
-  - 是的，使用标准库网络接口，支持主流平台。
-
-- 为什么不支持 UDP/多目标规则/ACL？
-  - 为保持工具极简与稳定，仅实现 TCP 基本转发。复杂需求建议使用专业代理或在此基础上扩展。
-
-- 提升吞吐量的建议？
-  - 默认已足够多数场景。可在高负载环境调大 OS 缓冲或增加系统文件描述符限制。
-
-## 开源许可
-
-MIT License。你可以自由修改与分发。
+项目结构（简要）
+- cmd/gsocx/main.go 程序入口与子命令解析
+- internal/forward/ 转发逻辑
+- internal/proxy/socks5.go SOCKS5 服务实现与 verbose 日志支持

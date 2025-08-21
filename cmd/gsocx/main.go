@@ -12,6 +12,7 @@ import (
 	"time"
 
 	forwarder "github.com/H4cking2theGate/gsocx/internal/forward"
+	"github.com/H4cking2theGate/gsocx/internal/proxy"
 )
 
 var (
@@ -19,6 +20,41 @@ var (
 )
 
 func main() {
+	// 子命令分发：若第一个参数是 "socks5"，进入 socks5 模式；否则走原先端口转发逻辑
+	if len(os.Args) > 1 && os.Args[1] == "socks5" {
+		socks5Cmd(os.Args[2:])
+		return
+	}
+	// 默认：端口转发模式（保持与你原先完全一致的行为）
+	forwardMode(os.Args[1:])
+}
+
+func socks5Cmd(args []string) {
+	fs := flag.NewFlagSet("socks5", flag.ExitOnError)
+	var listen, user, pass string
+	var dialTimeout time.Duration
+	var verbose bool
+
+	fs.StringVar(&listen, "listen", "127.0.0.1:1080", "listen address, e.g. 127.0.0.1:1080")
+	fs.StringVar(&user, "user", "", "username (optional)")
+	fs.StringVar(&pass, "pass", "", "password (optional)")
+	fs.DurationVar(&dialTimeout, "dial-timeout", 10*time.Second, "upstream dial timeout")
+	fs.BoolVar(&verbose, "v", false, "enable verbose logging")
+	_ = fs.Parse(args)
+
+	if verbose {
+		log.Printf("SOCKS5 starting: listen=%s dial-timeout=%s auth=%v", listen, dialTimeout, user != "" || pass != "")
+	} else {
+		log.Printf("SOCKS5 starting on %s", listen)
+	}
+
+	if err := proxy.StartSocks5(listen, user, pass, dialTimeout, verbose); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func forwardMode(args []string) {
+	// 保留你原来的 flags 和逻辑
 	var (
 		listenAddr string
 		targetAddr string
@@ -27,12 +63,13 @@ func main() {
 		timeout    time.Duration
 	)
 
+	flag.CommandLine = flag.NewFlagSet(os.Args[0], flag.ExitOnError)
 	flag.StringVar(&listenAddr, "l", "", "local listen address (e.g. 0.0.0.0:13306)")
 	flag.StringVar(&targetAddr, "t", "", "target address to forward to (e.g. 127.0.0.1:3306)")
 	flag.BoolVar(&verbose, "v", false, "enable verbose logging")
 	flag.DurationVar(&timeout, "timeout", 30*time.Second, "dial timeout for target connection")
 	flag.BoolVar(&showVer, "version", false, "show version and exit")
-	flag.Parse()
+	_ = flag.CommandLine.Parse(args)
 
 	if showVer {
 		fmt.Println(version)
@@ -41,10 +78,10 @@ func main() {
 
 	// 也支持位置参数: gsocx [listen] [target]
 	if listenAddr == "" || targetAddr == "" {
-		args := flag.Args()
-		if len(args) == 2 {
-			listenAddr = args[0]
-			targetAddr = args[1]
+		pos := flag.CommandLine.Args()
+		if len(pos) == 2 {
+			listenAddr = pos[0]
+			targetAddr = pos[1]
 		}
 	}
 
@@ -76,7 +113,6 @@ func main() {
 		for {
 			conn, err := l.Accept()
 			if err != nil {
-				// 如果是关闭导致的错误，退出循环
 				if isClosedErr(err) {
 					errCh <- nil
 					return
@@ -121,21 +157,19 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintf(os.Stderr, "Usage:\n  gsocx -l 0.0.0.0:13306 -t 127.0.0.1:3306\n  gsocx [listen] [target]\n\nFlags:\n")
+	fmt.Fprintf(os.Stderr,
+		"Usage:\n  gsocx -l 0.0.0.0:13306 -t 127.0.0.1:3306\n  gsocx [listen] [target]\n  gsocx socks5 --listen 127.0.0.1:1080 [--user u --pass p] [--dial-timeout 10s]\n\nFlags:\n")
 	flag.PrintDefaults()
 }
 
 func hasPort(addr string) bool {
-	// rudimentary check for host:port
 	return strings.Count(addr, ":") >= 1 && !strings.HasSuffix(addr, ":")
 }
 
 func isClosedErr(err error) bool {
-	// portable check for listener close
 	ne, ok := err.(net.Error)
 	if ok && !ne.Temporary() {
 		return true
 	}
-	// Fallback: string contains "closed"
 	return strings.Contains(strings.ToLower(err.Error()), "closed")
 }
